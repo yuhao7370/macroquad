@@ -738,9 +738,9 @@ impl EventHandler for Stage {
         // Unless called every frame, cursor will not remain grabbed
         miniquad::window::set_cursor_grab(get_context().cursor_grabbed);
 
-        #[cfg(not(target_arch = "wasm32"))]
+        // UIKit schedules the next iOS frame after this display callback returns.
+        #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
         {
-            // TODO: consider making it a part of miniquad?
             std::thread::yield_now();
         }
     }
