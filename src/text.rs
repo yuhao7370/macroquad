@@ -15,8 +15,10 @@ use glam::vec2;
 
 use std::sync::{Arc, Mutex};
 pub(crate) mod atlas;
+mod rasterizer;
 
 use atlas::{Atlas, SpriteKey};
+use rasterizer::Rasterizer;
 
 #[derive(Debug, Clone)]
 pub(crate) struct CharacterInfo {
@@ -29,7 +31,7 @@ pub(crate) struct CharacterInfo {
 /// TTF font loaded to GPU
 #[derive(Clone)]
 pub struct Font {
-    font: Arc<fontdue::Font>,
+    font: Arc<Rasterizer>,
     atlas: Arc<Mutex<Atlas>>,
     characters: Arc<Mutex<HashMap<(char, u16), CharacterInfo>>>,
 }
@@ -38,16 +40,28 @@ pub struct Font {
 /// Prepare this on a worker thread, then call [`load_ttf_font_from_prepared`]
 /// on the rendering thread.
 pub struct PreparedFont {
-    font: Arc<fontdue::Font>,
+    font: Arc<Rasterizer>,
 }
 
 impl PreparedFont {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         Ok(Self {
-            font: Arc::new(fontdue::Font::from_bytes(
+            font: Arc::new(Rasterizer::Eager(fontdue::Font::from_bytes(
                 bytes,
                 fontdue::FontSettings::default(),
-            )?),
+            )?)),
+        })
+    }
+
+    /// Keep the source font and outline only glyphs requested by the atlas.
+    /// This avoids retaining geometry for an entire large CJK font. The
+    /// opt-in ab_glyph rasterizer can produce slightly different edge coverage.
+    #[cfg(feature = "lazy-fonts")]
+    pub fn from_bytes_lazy(bytes: Vec<u8>) -> Result<Self, Error> {
+        let face = ab_glyph::FontVec::try_from_vec(bytes)
+            .map_err(|_| Error::FontError("Invalid font data"))?;
+        Ok(Self {
+            font: Arc::new(Rasterizer::Lazy(face)),
         })
     }
 }
@@ -74,9 +88,7 @@ fn require_fn_to_be_send() {
 
 impl std::fmt::Debug for Font {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Font")
-            .field("font", &"fontdue::Font")
-            .finish()
+        f.debug_struct("Font").field("font", &self.font).finish()
     }
 }
 

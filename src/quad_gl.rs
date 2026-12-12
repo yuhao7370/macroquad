@@ -676,29 +676,73 @@ impl QuadGl {
         self.draw_calls_count = 0;
     }
 
-    pub fn draw(&mut self, ctx: &mut dyn miniquad::RenderingBackend, projection: glam::Mat4) {
-        let white_texture = self.white_texture;
-
-        for _ in 0..self.draw_calls.len() - self.draw_calls_bindings.len() {
+    fn prepare_draw_buffers(&mut self, ctx: &mut dyn miniquad::RenderingBackend) {
+        // A high batch limit should not reserve an entire batch per UI quad
+        // on Android. Grow each stream independently and keep its high-water
+        // mark. Do this before any pass, since deleting a GL buffer resets bindings.
+        let capacity = |count: usize, limit: usize| {
+            if cfg!(target_os = "android") {
+                count.max(256).next_power_of_two().min(limit)
+            } else {
+                limit
+            }
+        };
+        let start = if cfg!(target_os = "android") {
+            0
+        } else {
+            self.draw_calls_bindings.len()
+        };
+        for index in start..self.draw_calls_count {
+            let dc = &self.draw_calls[index];
+            let vertices = capacity(dc.vertices_count, self.max_vertices);
+            let indices = capacity(dc.indices_count, self.max_indices);
+            if let Some(binding) = self.draw_calls_bindings.get_mut(index) {
+                if ctx.buffer_size(binding.vertex_buffers[0])
+                    < dc.vertices_count * std::mem::size_of::<Vertex>()
+                {
+                    ctx.delete_buffer(binding.vertex_buffers[0]);
+                    binding.vertex_buffers[0] = ctx.new_buffer(
+                        BufferType::VertexBuffer,
+                        BufferUsage::Stream,
+                        BufferSource::empty::<Vertex>(vertices),
+                    );
+                }
+                if ctx.buffer_size(binding.index_buffer)
+                    < dc.indices_count * std::mem::size_of::<u16>()
+                {
+                    ctx.delete_buffer(binding.index_buffer);
+                    binding.index_buffer = ctx.new_buffer(
+                        BufferType::IndexBuffer,
+                        BufferUsage::Stream,
+                        BufferSource::empty::<u16>(indices),
+                    );
+                }
+                continue;
+            }
             let vertex_buffer = ctx.new_buffer(
                 BufferType::VertexBuffer,
                 BufferUsage::Stream,
-                BufferSource::empty::<Vertex>(self.max_vertices),
+                BufferSource::empty::<Vertex>(vertices),
             );
             let index_buffer = ctx.new_buffer(
                 BufferType::IndexBuffer,
                 BufferUsage::Stream,
-                BufferSource::empty::<u16>(self.max_indices),
+                BufferSource::empty::<u16>(indices),
             );
             let bindings = Bindings {
                 vertex_buffers: vec![vertex_buffer],
                 index_buffer,
-                images: vec![white_texture, white_texture],
+                images: vec![self.white_texture, self.white_texture],
             };
 
             self.draw_calls_bindings.push(bindings);
         }
-        assert_eq!(self.draw_calls_bindings.len(), self.draw_calls.len());
+        debug_assert!(self.draw_calls_bindings.len() >= self.draw_calls_count);
+    }
+
+    pub fn draw(&mut self, ctx: &mut dyn miniquad::RenderingBackend, projection: glam::Mat4) {
+        let white_texture = self.white_texture;
+        self.prepare_draw_buffers(ctx);
 
         let (screen_width, screen_height) = miniquad::window::screen_size();
         let time = (miniquad::date::now() - self.start_time) as f32;
@@ -1012,26 +1056,11 @@ impl QuadGl {
             draw_call.indices_start = 0;
             draw_call.vertices_start = 0;
         }
-        for binding in &mut self.draw_calls_bindings {
+        for binding in self.draw_calls_bindings.drain(..) {
             ctx.delete_buffer(binding.index_buffer);
             for vertex_buffer in &binding.vertex_buffers {
                 ctx.delete_buffer(*vertex_buffer);
             }
-            let vertex_buffer = ctx.new_buffer(
-                BufferType::VertexBuffer,
-                BufferUsage::Stream,
-                BufferSource::empty::<Vertex>(self.max_vertices),
-            );
-            let index_buffer = ctx.new_buffer(
-                BufferType::IndexBuffer,
-                BufferUsage::Stream,
-                BufferSource::empty::<u16>(self.max_indices),
-            );
-            *binding = Bindings {
-                vertex_buffers: vec![vertex_buffer],
-                index_buffer,
-                images: vec![self.white_texture, self.white_texture],
-            };
         }
     }
 }

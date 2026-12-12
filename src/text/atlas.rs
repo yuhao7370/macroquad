@@ -16,9 +16,9 @@ pub struct Atlas {
     texture: miniquad::TextureId,
     image: Image,
     pub sprites: HashMap<SpriteKey, Sprite>,
-    cursor_x: u16,
-    cursor_y: u16,
-    max_line_height: u16,
+    cursor_x: usize,
+    cursor_y: usize,
+    max_line_height: usize,
 
     pub dirty: bool,
 
@@ -36,7 +36,7 @@ impl Drop for Atlas {
 
 impl Atlas {
     // pixel gap between glyphs in the atlas
-    const GAP: u16 = 2;
+    const GAP: usize = 2;
     // well..
     const UNIQUENESS_OFFSET: u64 = 100000;
 
@@ -100,9 +100,9 @@ impl Atlas {
                     &self.image.bytes[..],
                 );
                 ctx.texture_set_filter(self.texture, self.filter, miniquad::MipmapFilterMode::None);
+            } else {
+                ctx.texture_update(self.texture, &self.image.bytes);
             }
-
-            ctx.texture_update(self.texture, &self.image.bytes);
         }
 
         self.texture
@@ -125,68 +125,66 @@ impl Atlas {
     pub fn cache_sprite(&mut self, key: SpriteKey, sprite: Image) {
         let (width, height) = (sprite.width as usize, sprite.height as usize);
 
-        let x = if self.cursor_x + (width as u16) < self.image.width {
-            if height as u16 > self.max_line_height {
-                self.max_line_height = height as u16;
-            }
-            let res = self.cursor_x + Self::GAP;
-            self.cursor_x += width as u16 + Self::GAP * 2;
-            res
-        } else {
+        // Include the left gutter when deciding whether to wrap. A row
+        // with only one spare pixel used to trigger a whole atlas resize.
+        if self.cursor_x + Self::GAP + width > self.image.width as usize {
             self.cursor_y += self.max_line_height + Self::GAP * 2;
-            self.cursor_x = width as u16 + Self::GAP;
-            self.max_line_height = height as u16;
-            Self::GAP
-        };
+            self.cursor_x = 0;
+            self.max_line_height = 0;
+        }
+        let x = self.cursor_x + Self::GAP;
         let y = self.cursor_y;
 
-        // texture bounds exceeded
-        if y + sprite.height > self.image.height || x + sprite.width > self.image.width {
-            // reset glyph cache state
-            let sprites = self.sprites.drain().collect::<Vec<_>>();
+        if y + height > self.image.height as usize || x + width > self.image.width as usize {
+            let mut sprites = self.sprites.drain().collect::<Vec<_>>();
+            // Pack tall rows first. Ties keep the previous spatial order,
+            // independent of the HashMap's randomized iteration order.
+            sprites.sort_unstable_by_key(|(_, s)| {
+                (
+                    std::cmp::Reverse(s.rect.h as u16),
+                    s.rect.y as u16,
+                    s.rect.x as u16,
+                )
+            });
             self.cursor_x = 0;
             self.cursor_y = 0;
             self.max_line_height = 0;
 
-            let old_image = self.image.clone();
-
-            // increase font texture size
-            // note: if we tried to fit gigantic texture into a small atlas,
-            // new_width will still be not enough. But its fine, it will
-            // be regenerated on the recursion call.
-            let new_width = self.image.width * 2;
-            let new_height = self.image.height * 2;
-
-            self.image =
+            let new_width = self
+                .image
+                .width
+                .checked_mul(2)
+                .expect("atlas width overflow");
+            let new_height = self
+                .image
+                .height
+                .checked_mul(2)
+                .expect("atlas height overflow");
+            let new_image =
                 Image::gen_image_color(new_width, new_height, Color::new(0.0, 0.0, 0.0, 0.0));
-
-            // recache all previously cached symbols
+            let old_image = std::mem::replace(&mut self.image, new_image);
             for (key, sprite) in sprites {
                 let image = old_image.sub_image(sprite.rect);
                 self.cache_sprite(key, image);
             }
-
-            // cache the new sprite
-            self.cache_sprite(key, sprite);
-        } else {
-            self.dirty = true;
-
-            for j in 0..height {
-                for i in 0..width {
-                    self.image.set_pixel(
-                        x as u32 + i as u32,
-                        y as u32 + j as u32,
-                        sprite.get_pixel(i as u32, j as u32),
-                    );
-                }
-            }
-
-            self.sprites.insert(
-                key,
-                Sprite {
-                    rect: Rect::new(x as f32, y as f32, width as f32, height as f32),
-                },
-            );
+            drop(old_image);
+            return self.cache_sprite(key, sprite);
         }
+        self.max_line_height = self.max_line_height.max(height);
+        self.cursor_x = x + width + Self::GAP;
+        self.dirty = true;
+        let stride = self.image.width as usize * 4;
+        let row = width * 4;
+        for j in 0..height {
+            let dest = (y + j) * stride + x * 4;
+            self.image.bytes[dest..dest + row]
+                .copy_from_slice(&sprite.bytes[j * row..(j + 1) * row]);
+        }
+        self.sprites.insert(
+            key,
+            Sprite {
+                rect: Rect::new(x as f32, y as f32, width as f32, height as f32),
+            },
+        );
     }
 }
