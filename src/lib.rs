@@ -739,7 +739,7 @@ impl EventHandler for Stage {
         miniquad::window::set_cursor_grab(get_context().cursor_grabbed);
 
         // UIKit schedules the next iOS frame after this display callback returns.
-        #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
         {
             std::thread::yield_now();
         }
