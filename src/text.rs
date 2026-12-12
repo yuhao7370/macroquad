@@ -45,12 +45,16 @@ pub struct PreparedFont {
 
 impl PreparedFont {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        Ok(Self {
-            font: Arc::new(Rasterizer::Eager(fontdue::Font::from_bytes(
-                bytes,
-                fontdue::FontSettings::default(),
-            )?)),
-        })
+        let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())?;
+        Ok(Self::from_fontdue(font))
+    }
+
+    /// Use an already prepared fontdue face without re-parsing its source bytes.
+    /// This keeps font loading policy independent of the atlas and draw code.
+    pub fn from_fontdue(font: fontdue::Font) -> Self {
+        Self {
+            font: Arc::new(Rasterizer::Eager(font)),
+        }
     }
 
     /// Keep the source font and outline only glyphs requested by the atlas.
