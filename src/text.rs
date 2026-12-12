@@ -241,6 +241,26 @@ impl Font {
         }
     }
 
+    /// Upload all pending glyphs without drawing text. Call on the render
+    /// thread after populating the cache, before a latency-sensitive frame.
+    /// Returns whether the atlas needed an upload.
+    pub fn upload_font_cache(&self) -> bool {
+        let mut atlas = self.atlas.lock().unwrap();
+        if !atlas.dirty {
+            return false;
+        }
+        // Growing the atlas replaces its texture. Submit any batches still
+        // referencing the previous texture and UVs before replacing it.
+        get_context().perform_render_passes();
+        atlas.texture();
+        true
+    }
+
+    /// Number of cached character and physical pixel size pairs in this face.
+    pub fn cached_glyph_count(&self) -> usize {
+        self.characters.lock().unwrap().len()
+    }
+
     /// Sets the [FilterMode](https://docs.rs/miniquad/latest/miniquad/graphics/enum.FilterMode.html#) of this font's texture atlas.
     ///
     /// Use Nearest if you need integer-ratio scaling for pixel art, for example.
