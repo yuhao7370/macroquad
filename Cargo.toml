@@ -16,6 +16,8 @@ audio = ["quad-snd"]
 log-rs = ["log"]
 glam-serde = ["glam/serde"]
 lazy-fonts = ["dep:ab_glyph"]
+# Opt in to per-stream, high-water sizing on platforms other than Android.
+dynamic-draw-buffers = []
 default = []
 
 [package.metadata.android]

@@ -677,17 +677,18 @@ impl QuadGl {
     }
 
     fn prepare_draw_buffers(&mut self, ctx: &mut dyn miniquad::RenderingBackend) {
-        // A high batch limit should not reserve an entire batch per UI quad
-        // on Android. Grow each stream independently and keep its high-water
-        // mark. Do this before any pass, since deleting a GL buffer resets bindings.
+        // Size each stream to the work it has seen, independently of the
+        // configured batch limit. Grow before any pass because deleting a GL
+        // buffer resets bindings. Keep the high-water mark until reset.
+        const DYNAMIC: bool = cfg!(any(target_os = "android", feature = "dynamic-draw-buffers"));
         let capacity = |count: usize, limit: usize| {
-            if cfg!(target_os = "android") {
+            if DYNAMIC {
                 count.max(256).next_power_of_two().min(limit)
             } else {
                 limit
             }
         };
-        let start = if cfg!(target_os = "android") {
+        let start = if DYNAMIC {
             0
         } else {
             self.draw_calls_bindings.len()
